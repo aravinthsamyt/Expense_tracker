@@ -233,13 +233,15 @@ function App() {
       (!endDate || date <= endDate)
     );
   };
+  const searchQuery = search.trim().toLowerCase();
   const filtered = transactions.filter(
     (t) =>
-      !search ||
-      t.title.toLowerCase().includes(search.toLowerCase()) ||
-      t.category.toLowerCase().includes(search.toLowerCase()),
+      !searchQuery ||
+      t.title.toLowerCase().includes(searchQuery) ||
+      t.category.toLowerCase().includes(searchQuery),
   );
   const recentFiltered = filtered.filter(isInDateRange);
+  const overviewTransactions = searchQuery ? filtered : recentFiltered;
   const dateFilteredTransactions = transactions.filter(isInDateRange);
   const income = dateFilteredTransactions
       .filter((t) => t.type === "income")
@@ -736,8 +738,14 @@ function App() {
                 <section className="panel recent-panel">
                   <div className="panel-head">
                     <div>
-                      <h3>Recent transactions</h3>
-                      <p>Your latest money moves</p>
+                      <h3>
+                        {searchQuery ? "Search results" : "Recent transactions"}
+                      </h3>
+                      <p>
+                        {searchQuery
+                          ? `${overviewTransactions.length} matching transactions`
+                          : "Your latest money moves"}
+                      </p>
                     </div>
                     <button
                       className="text-link"
@@ -747,13 +755,18 @@ function App() {
                     </button>
                   </div>
                   <Transactions
-                    rows={recentFiltered}
+                    rows={overviewTransactions}
                     onEdit={(t) => {
                       setEdit(t);
                       setModal(true);
                     }}
                     onDelete={(id) => remove("transactions", id)}
-                    scrollable={recentFiltered.length > 5}
+                    scrollable={overviewTransactions.length > 5}
+                    emptyText={
+                      searchQuery
+                        ? "No transactions match your search."
+                        : undefined
+                    }
                   />
                 </section>
                 <section className="panel insight-panel">
@@ -1033,6 +1046,7 @@ function Transactions({
   onDelete,
   full = false,
   scrollable = false,
+  emptyText = "No transactions yet. Add one to start building your money story.",
 }) {
   return rows.length ? (
     <div
@@ -1101,7 +1115,7 @@ function Transactions({
       </table>
     </div>
   ) : (
-    <Empty text="No transactions yet. Add one to start building your money story." />
+    <Empty text={emptyText} />
   );
 }
 function Collection({
