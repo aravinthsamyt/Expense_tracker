@@ -20,3 +20,5 @@ All accounts and financial records are stored in MongoDB through Mongoose. The A
 Resource list and create responses use `{ "data": [...] }` and `{ "data": {...} }`; update responses use `{ "data": {...} }`. The `/auth/*` and `/profile` responses retain the existing `{ "user": {...} }` shape. Passwords are never returned.
 
 All routes other than registration, login, and health require `Authorization: Bearer <JWT>`. Record queries and mutations are scoped to the authenticated user.
+
+Resource creation returns `503` when MongoDB is disconnected. Check `GET /health` and restore the database connection before retrying.

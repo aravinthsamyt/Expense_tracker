@@ -64,6 +64,7 @@ before(async () => {
   const password = await bcrypt.hash('correct-horse-battery', 4);
   const loginUser = { ...owner, password };
 
+  replace(mongoose.connection, 'readyState', 1);
   replace(User, 'findById', async () => owner);
   replace(User, 'findOne', () => ({
     select: async () => loginUser,
@@ -202,6 +203,20 @@ test('all six resource endpoints list, create, update, and delete records', asyn
     assert.equal(deleted.response.status, 200, `${resource} DELETE`);
     assert.equal(deleted.body.message, 'Deleted');
     assert.ok(Model.schema.path('user'));
+  }
+});
+
+test('resource creation reports when MongoDB is disconnected', async () => {
+  mongoose.connection.readyState = 0;
+  try {
+    const result = await request('/transactions', {
+      method: 'POST',
+      body: samples.transactions,
+    });
+    assert.equal(result.response.status, 503);
+    assert.match(result.body.message, /Database connection is unavailable/);
+  } finally {
+    mongoose.connection.readyState = 1;
   }
 });
 

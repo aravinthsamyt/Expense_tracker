@@ -72,6 +72,12 @@ export async function createRecord(req, res) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new ApiError(400, 'A JSON object is required');
   }
+  if (mongoose.connection.readyState !== 1) {
+    throw new ApiError(
+      503,
+      'Database connection is unavailable. Check MongoDB and try again.',
+    );
+  }
 
   const record = new Model({
     ...allowedFields(Model, body),

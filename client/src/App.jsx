@@ -104,6 +104,10 @@ const money = (n) =>
   }).format(n || 0);
 const dateLabel = (s) =>
   new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+const dateInputValue = (date) =>
+  new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
 const demoSeed = () => {
   const now = new Date(),
     day = (n) =>
@@ -174,7 +178,10 @@ function App() {
     [modal, setModal] = useState(false),
     [edit, setEdit] = useState(null),
     [search, setSearch] = useState(""),
-    [range, setRange] = useState("This month"),
+    [startDate, setStartDate] = useState(
+      () => `${dateInputValue(new Date()).slice(0, 7)}-01`,
+    ),
+    [endDate, setEndDate] = useState(() => dateInputValue(new Date())),
     [mobile, setMobile] = useState(false),
     [profile, setProfile] = useState(false);
   const navigate = useNavigate();
@@ -219,37 +226,69 @@ function App() {
     setToken(null);
     setUser(null);
   }
+  const isInDateRange = (transaction) => {
+    const date = new Date(transaction.date).toISOString().slice(0, 10);
+    return (
+      (!startDate || date >= startDate) &&
+      (!endDate || date <= endDate)
+    );
+  };
   const filtered = transactions.filter(
     (t) =>
       !search ||
       t.title.toLowerCase().includes(search.toLowerCase()) ||
       t.category.toLowerCase().includes(search.toLowerCase()),
   );
-  const income = transactions
+  const recentFiltered = filtered.filter(isInDateRange);
+  const dateFilteredTransactions = transactions.filter(isInDateRange);
+  const income = dateFilteredTransactions
       .filter((t) => t.type === "income")
       .reduce((a, t) => a + t.amount, 0),
-    expense = transactions
+    expense = dateFilteredTransactions
       .filter((t) => t.type === "expense")
       .reduce((a, t) => a + t.amount, 0),
     balance = income - expense;
   const catData = Object.entries(
-    transactions
+    dateFilteredTransactions
       .filter((t) => t.type === "expense")
       .reduce(
         (a, t) => ((a[t.category] = (a[t.category] || 0) + t.amount), a),
         {},
       ),
   ).map(([name, value]) => ({ name, value }));
-  const trend = Array.from({ length: 6 }, (_, i) => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 5 + i);
-    const xs = transactions.filter(
-      (t) =>
-        new Date(t.date).getMonth() === d.getMonth() &&
-        new Date(t.date).getFullYear() === d.getFullYear(),
+  const trendMonths = [];
+  if (startDate && endDate) {
+    const month = new Date(`${startDate.slice(0, 7)}-01T00:00:00`);
+    const lastMonth = new Date(`${endDate.slice(0, 7)}-01T00:00:00`);
+    while (month <= lastMonth) {
+      trendMonths.push(
+        `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`,
+      );
+      month.setMonth(month.getMonth() + 1);
+    }
+  } else {
+    trendMonths.push(
+      ...new Set(
+        dateFilteredTransactions.map((t) =>
+          new Date(t.date).toISOString().slice(0, 7),
+        ),
+      ),
     );
+    trendMonths.sort();
+  }
+  const showYear = trendMonths.some(
+    (month) => month.slice(0, 4) !== trendMonths[0]?.slice(0, 4),
+  );
+  const trend = trendMonths.map((month) => {
+    const xs = dateFilteredTransactions.filter(
+      (t) => new Date(t.date).toISOString().slice(0, 7) === month,
+    );
+    const [year, monthNumber] = month.split("-").map(Number);
     return {
-      name: d.toLocaleString("en", { month: "short" }),
+      name: new Date(year, monthNumber - 1, 1).toLocaleString("en", {
+        month: "short",
+        year: showYear ? "2-digit" : undefined,
+      }),
       income: xs
         .filter((t) => t.type === "income")
         .reduce((a, t) => a + t.amount, 0),
@@ -260,20 +299,57 @@ function App() {
   });
   async function saveTransaction(obj) {
     try {
+      const { isNewCategory, ...transaction } = obj;
       if (demo) {
         const d = JSON.parse(localStorage.getItem("pw-demo-store") || "{}"),
           rows = d.transactions || [];
+        if (isNewCategory) {
+          const categories = d.categories || [];
+          if (
+            !categories.some(
+              (category) =>
+                category.name.toLowerCase() ===
+                  transaction.category.toLowerCase() &&
+                category.type === transaction.type,
+            )
+          ) {
+            const id = `demo-${Date.now()}`;
+            categories.push({
+              id,
+              _id: id,
+              name: transaction.category,
+              type: transaction.type,
+            });
+          }
+          d.categories = categories;
+          setCategoryList(categories);
+        }
         if (edit)
           d.transactions = rows.map((x) =>
-            x._id === edit._id ? { ...x, ...obj } : x,
+            x._id === edit._id ? { ...x, ...transaction } : x,
           );
         else {
           const id = `demo-${Date.now()}`;
-          d.transactions = [{ ...obj, id, _id: id }, ...rows];
+          d.transactions = [{ ...transaction, id, _id: id }, ...rows];
         }
         localStorage.setItem("pw-demo-store", JSON.stringify(d));
-      } else if (edit) await API.patch(`/transactions/${edit._id}`, obj);
-      else await API.post("/transactions", obj);
+      } else {
+        const categoryExists = categoryList.some(
+          (category) =>
+            category.name.toLowerCase() ===
+              transaction.category.toLowerCase() &&
+            category.type === transaction.type,
+        );
+        if (isNewCategory && !categoryExists) {
+          const result = await API.post("/categories", {
+            name: transaction.category,
+            type: transaction.type,
+          });
+          setCategoryList((current) => [...current, result.data.data]);
+        }
+        if (edit) await API.patch(`/transactions/${edit._id}`, transaction);
+        else await API.post("/transactions", transaction);
+      }
       toast.success(edit ? "Transaction updated" : "Transaction added");
       setModal(false);
       setEdit(null);
@@ -433,14 +509,32 @@ function App() {
               <div className="welcome-row">
                 <div>
                   <h2>Here’s your money story.</h2>
-                  <p>A clear view of where you stand this month.</p>
+                  <p>Choose a date range to view your financial activity.</p>
                 </div>
                 <div className="welcome-tools">
-                  <button className="period">
+                  <div className="date-range">
                     <CalendarDays size={15} />
-                    {range}
-                    <ChevronDown size={14} />
-                  </button>
+                    <label>
+                      From
+                      <input
+                        type="date"
+                        aria-label="Start date"
+                        value={startDate}
+                        max={endDate || undefined}
+                        onChange={(e) => setStartDate(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      To
+                      <input
+                        type="date"
+                        aria-label="End date"
+                        value={endDate}
+                        min={startDate || undefined}
+                        onChange={(e) => setEndDate(e.target.value)}
+                      />
+                    </label>
+                  </div>
                   <button className="primary" onClick={add}>
                     <Plus size={16} /> Add transaction
                   </button>
@@ -450,21 +544,22 @@ function App() {
                 <Stat
                   label="TOTAL BALANCE"
                   amount={money(balance)}
-                  delta="Your all-time net"
+                  delta="Within selected dates"
                   icon={Wallet}
                   color="purple"
+                  featured
                 />
                 <Stat
                   label="INCOME"
                   amount={money(income)}
-                  delta="Across all transactions"
+                  delta="Within selected dates"
                   icon={ArrowDownRight}
                   color="green"
                 />
                 <Stat
                   label="EXPENSES"
                   amount={money(expense)}
-                  delta="Across all transactions"
+                  delta="Within selected dates"
                   icon={ArrowUpRight}
                   color="orange"
                 />
@@ -475,7 +570,7 @@ function App() {
                       ? `${Math.max(0, Math.round(((income - expense) / income) * 100))}%`
                       : "—"
                   }
-                  delta="Income saved"
+                  delta="Within selected dates"
                   icon={TrendingUp}
                   color="blue"
                 />
@@ -487,9 +582,7 @@ function App() {
                       <h3>Income vs. expenses</h3>
                       <p>See how your money moves over time</p>
                     </div>
-                    <button className="select-small">
-                      Last 6 months <ChevronDown size={13} />
-                    </button>
+                    <span className="select-small">Selected date range</span>
                   </div>
                   <div className="chart-legend">
                     <span>
@@ -654,12 +747,13 @@ function App() {
                     </button>
                   </div>
                   <Transactions
-                    rows={filtered.slice(0, 5)}
+                    rows={recentFiltered}
                     onEdit={(t) => {
                       setEdit(t);
                       setModal(true);
                     }}
                     onDelete={(id) => remove("transactions", id)}
+                    scrollable={recentFiltered.length > 5}
                   />
                 </section>
                 <section className="panel insight-panel">
@@ -906,9 +1000,9 @@ function App() {
     </div>
   );
 }
-function Stat({ label, amount, delta, icon: I, color }) {
+function Stat({ label, amount, delta, icon: I, color, featured = false }) {
   return (
-    <div className="stat-card">
+    <div className={"stat-card" + (featured ? " featured-stat" : "")}>
       <div className="stat-top">
         <span>{label}</span>
         <div className={"stat-icon " + color}>
@@ -933,9 +1027,19 @@ function Empty({ text }) {
     </div>
   );
 }
-function Transactions({ rows, onEdit, onDelete, full = false }) {
+function Transactions({
+  rows,
+  onEdit,
+  onDelete,
+  full = false,
+  scrollable = false,
+}) {
   return rows.length ? (
-    <div className="table-wrap">
+    <div
+      className={
+        "table-wrap" + (scrollable ? " recent-transactions-scroll" : "")
+      }
+    >
       <table>
         <thead>
           <tr>
@@ -1101,6 +1205,7 @@ function exportCsv(rows) {
   URL.revokeObjectURL(a.href);
 }
 function TransactionModal({ initial, categories, onClose, onSave }) {
+  const [customCategory, setCustomCategory] = useState("");
   const [form, setForm] = useState(
     initial
       ? { ...initial, date: new Date(initial.date).toISOString().slice(0, 10) }
@@ -1115,10 +1220,16 @@ function TransactionModal({ initial, categories, onClose, onSave }) {
           tags: [],
         },
   );
-  const set = (k, v) => setForm({ ...form, [k]: v });
+  const set = (k, v) => setForm((current) => ({ ...current, [k]: v }));
   const cats = categories
     .filter((c) => c.type === form.type)
     .map((c) => c.name);
+  const canSave =
+    form.title.trim() &&
+    Number.isFinite(Number(form.amount)) &&
+    Number(form.amount) > 0 &&
+    form.date &&
+    (form.category !== "Other" || customCategory.trim());
   return (
     <div
       className="overlay"
@@ -1134,8 +1245,14 @@ function TransactionModal({ initial, categories, onClose, onSave }) {
             Number(form.amount) <= 0
           )
             return toast.error("Enter a title and valid amount");
+          const category = (
+            form.category === "Other" ? customCategory : form.category
+          ).trim();
+          if (!category) return toast.error("Enter a category");
           onSave({
             ...form,
+            category,
+            isNewCategory: form.category === "Other",
             amount: Number(form.amount),
             tags:
               typeof form.tags === "string"
@@ -1163,6 +1280,7 @@ function TransactionModal({ initial, categories, onClose, onSave }) {
             onClick={() => {
               set("type", "expense");
               set("category", "Food");
+              setCustomCategory("");
             }}
           >
             Expense
@@ -1173,6 +1291,7 @@ function TransactionModal({ initial, categories, onClose, onSave }) {
             onClick={() => {
               set("type", "income");
               set("category", "Salary");
+              setCustomCategory("");
             }}
           >
             Income
@@ -1265,6 +1384,18 @@ function TransactionModal({ initial, categories, onClose, onSave }) {
             </select>
           </label>
         </div>
+        {form.category === "Other" && (
+          <label>
+            New category
+            <input
+              value={customCategory}
+              onChange={(e) => setCustomCategory(e.target.value)}
+              placeholder="Enter a category name"
+              maxLength={80}
+              required
+            />
+          </label>
+        )}
         <label>
           Notes <span className="optional">Optional</span>
           <textarea
@@ -1278,7 +1409,16 @@ function TransactionModal({ initial, categories, onClose, onSave }) {
           <button type="button" className="soft-button" onClick={onClose}>
             Cancel
           </button>
-          <button className="primary">
+          <button
+            type="submit"
+            className="primary"
+            disabled={!canSave}
+            style={
+              canSave
+                ? undefined
+                : { opacity: 0.55, cursor: "not-allowed", boxShadow: "none" }
+            }
+          >
             <Check size={15} />
             {initial ? "Save changes" : "Save transaction"}
           </button>
@@ -1370,8 +1510,9 @@ function Auth({ onLogin }) {
                 );
               } catch (e) {
                 if (!e.response) {
-                  enterDemo();
-                  toast.success("API unavailable — opened demo mode");
+                  toast.error(
+                    "Cannot reach the API. Start the server and verify its MongoDB connection.",
+                  );
                 } else
                   toast.error(e.response?.data?.message || "Sign in failed");
               } finally {
